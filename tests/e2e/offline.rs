@@ -1049,13 +1049,12 @@ fn moonup_install_checksum_mismatch() {
         )))
         .create();
 
-    // The archive file name in the error message depends on the host target;
-    // the narratable renderer always appends a severity line, which is noise
     let mut settings = insta::Settings::clone_current();
     settings.add_filter(
-        r"aarch64-apple-darwin|aarch64-unknown-linux|x86_64-unknown-linux|x86_64-pc-windows",
-        "[HOST_TARGET]",
+        r"Checksum mismatch for file \S+",
+        "Checksum mismatch for file [ARCHIVE_FILE]",
     );
+    settings.add_filter(r"Actual: [0-9a-f]{64}", "Actual: [SHA256]");
     settings.add_filter(r"\n    Diagnostic severity: \w+", "");
     let _bound = settings.bind_to_scope();
 
