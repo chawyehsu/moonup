@@ -130,12 +130,13 @@ pub async fn populate_install(session: &Session, recipe: &InstallRecipe) -> miet
         }
     }
 
-    // do the actual installation in the second loop
+    // do the actual installation in the second loop; every archive was
+    // checksum-verified in the first loop (fresh downloads on the received
+    // stream, cached files at rest), so extraction needs no re-verification
     for component in recipe.components.iter() {
         let mut component_install_dir = staging_dir.clone();
         let name = component.name.as_str();
         let file = component.file.as_str();
-        let sha256_expected = component.sha256.as_str();
 
         let local_file = download_dir.join(file);
         tracing::debug!("installing {} from {}", name, local_file.display());
@@ -157,31 +158,10 @@ pub async fn populate_install(session: &Session, recipe: &InstallRecipe) -> miet
             component_install_dir.push("lib");
         }
 
-        let is_zip = file.ends_with(".zip");
-        let sha256 = match is_zip {
-            true => extract_zip(reader, &component_install_dir).await?,
-            false => extract_tar_gz(reader, &component_install_dir).await?,
-        };
-
-        let sha256_actual = hex::encode(sha256);
-
-        if sha256_actual != sha256_expected {
-            let msg = format!(
-                "Checksum mismatch for file {}\nExpected: {}\n  Actual: {}\n\nPlease try again.",
-                file, sha256_expected, sha256_actual
-            );
-
-            // remove the downloaded invalid file
-            let _ = std::fs::remove_file(&local_file).inspect_err(|e| {
-                tracing::debug!("failed to remove invalid component download: {}", e);
-            });
-            // discard the invalid staging directory
-            let _ = crate::fs::remove_dir_all(&staging_dir).inspect_err(|e| {
-                tracing::debug!("failed to clean up invalid staging directory: {}", e);
-            });
-
-            let err = std::io::Error::new(std::io::ErrorKind::InvalidData, msg);
-            return Err(err).into_diagnostic();
+        if file.ends_with(".zip") {
+            extract_zip(reader, &component_install_dir).await?;
+        } else {
+            extract_tar_gz(reader, &component_install_dir).await?;
         }
     }
 

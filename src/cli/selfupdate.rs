@@ -85,14 +85,17 @@ pub async fn execute(_: Args, session: &Session) -> miette::Result<()> {
                 .into_diagnostic()?;
             sha256_expected = content.trim().to_ascii_lowercase();
         } else {
-            tracing::debug!("extracting to {}", extract_to.display());
-
-            let sha256 = match asset.name().ends_with(".zip") {
-                false => archive::extract_tar_gz(reader, extract_to).await?,
-                true => archive::extract_zip(reader, extract_to).await?,
-            };
-
+            let bundle = extract_to.join(asset.name());
+            let sha256 = crate::fs::save_file(reader, &bundle).await?;
             sha256_actual = hex::encode(sha256);
+
+            tracing::debug!("extracting bundle to {}", extract_to.display());
+            let reader = utils::path_to_reader(&bundle).await?;
+            if asset.name().ends_with(".zip") {
+                archive::extract_zip(reader, extract_to).await?;
+            } else {
+                archive::extract_tar_gz(reader, extract_to).await?;
+            }
         }
     }
 
