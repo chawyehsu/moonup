@@ -34,7 +34,7 @@ hex = "0.4.3"
 indicatif = "0.18.4"
 jiff = { version = "1.0", features = ["serde"] }
 miette = { version = "7.6.0", features = ["fancy"] }
-rattler_digest = "2.1.0"
+rattler_digest = { version = "2.1.1", default-features = false }
 remove_dir_all = "1.0.0"
 reqwest = { version = "0.13.4", features = ["json", "stream"] }
 reqwest-middleware = "0.5.2"
@@ -74,7 +74,6 @@ junction = "2.0.0"
 # https://insta.rs/docs/quickstart/#optional-faster-runs
 [profile.dev.package]
 insta.opt-level = 3
-similar.opt-level = 3
 
 [profile.release]
 opt-level = 3
