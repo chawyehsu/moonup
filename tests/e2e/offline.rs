@@ -973,7 +973,7 @@ fn moonup_uninstall_remove_cached_downloads_failure() {
         .moonup_home()
         .join("downloads")
         .join("latest")
-        .join(&version);
+        .join(version);
     fs::remove_dir_all(&download_dir).expect("should remove download directory");
     fs::write(&download_dir, "not a directory").expect("should write download file");
 
@@ -999,5 +999,145 @@ fn moonup_uninstall_remove_cached_downloads_failure() {
     assert!(
         !ws.moonup_home().join("toolchains").join("latest").exists(),
         "the toolchain directory should be removed"
+    );
+}
+
+#[test]
+fn moonup_install_checksum_mismatch() {
+    use moonup::dist_server::schema::Target;
+
+    util::apply_common_filters!();
+    let ws = TestWorkspace::new();
+    let version = crate::constant::E2E_TEST_MOCK_INSTALL_VERSION;
+    let host = Target::from_host().expect("supported host").to_string();
+    let archive_file = if host == "x86_64-pc-windows" {
+        format!("moonbit-v{version}-{host}.zip")
+    } else {
+        format!("moonbit-v{version}-{host}.tar.gz")
+    };
+
+    // Republish the dist server with a tampered component index: the
+    // component's declared sha256 does not match the committed archive, so
+    // the freshly downloaded archive fails the checksum verification
+    let index = fs::read_to_string(util::fixture_path(&format!("latest/{version}/{host}.json")))
+        .expect("should read component index fixture");
+    let mut index: serde_json::Value =
+        serde_json::from_str(&index).expect("should parse component index fixture");
+    index["components"][0]["sha256"] = serde_json::Value::String("f".repeat(64));
+
+    let mut server = util::mock_dist_server();
+    server.reset();
+    server
+        .mock("GET", "/index.json")
+        .with_body_from_file(util::fixture_path("index.json"))
+        .create();
+    server
+        .mock("GET", "/channel-latest.json")
+        .with_body_from_file(util::fixture_path("channel-latest.json"))
+        .create();
+    server
+        .mock("GET", format!("/latest/{version}/{host}.json").as_str())
+        .with_body(index.to_string())
+        .create();
+    server
+        .mock(
+            "GET",
+            format!("/download/v{version}/{archive_file}").as_str(),
+        )
+        .with_body_from_file(util::fixture_path(&format!(
+            "download/v{version}/{archive_file}"
+        )))
+        .create();
+
+    // The archive file name in the error message depends on the host target;
+    // the narratable renderer always appends a severity line, which is noise
+    let mut settings = insta::Settings::clone_current();
+    settings.add_filter(
+        r"aarch64-apple-darwin|aarch64-unknown-linux|x86_64-unknown-linux|x86_64-pc-windows",
+        "[HOST_TARGET]",
+    );
+    settings.add_filter(r"\n    Diagnostic severity: \w+", "");
+    let _bound = settings.bind_to_scope();
+
+    // Render the error in miette's narratable mode: the graphical renderer
+    // wraps messages at the terminal width and picks unicode/ascii themes
+    // per platform, which would make the snapshot unstable across hosts
+    assert_cmd_snapshot!(
+        "moonup_install_checksum_mismatch",
+        ws.cli()
+            .env(constant::ENVNAME_MOONUP_DIST_SERVER, server.url())
+            .env("NO_GRAPHICS", "1")
+            .arg("install")
+            .arg(version)
+    );
+    let archive_file = if host == "x86_64-pc-windows" {
+        format!("moonbit-v{version}-{host}.zip")
+    } else {
+        format!("moonbit-v{version}-{host}.tar.gz")
+    };
+    assert!(
+        !ws.moonup_home()
+            .join("downloads")
+            .join("latest")
+            .join(version)
+            .join(&archive_file)
+            .exists(),
+        "the invalid download should be removed"
+    );
+    assert!(
+        !ws.moonup_home().join("toolchains").join(version).exists(),
+        "no toolchain should be installed"
+    );
+}
+
+#[test]
+fn moonup_install_corrupted_cache_redownload() {
+    use moonup::dist_server::schema::Target;
+
+    util::apply_common_filters!();
+    let ws = TestWorkspace::new();
+    let version = crate::constant::E2E_TEST_MOCK_INSTALL_VERSION;
+    let host = Target::from_host().expect("supported host").to_string();
+    let archive_file = if host == "x86_64-pc-windows" {
+        format!("moonbit-v{version}-{host}.zip")
+    } else {
+        format!("moonbit-v{version}-{host}.tar.gz")
+    };
+
+    // setup mock server for dist_server from committed fixtures
+    let s = util::mock_dist_server();
+
+    // Seed the download cache with a corrupted file; the install must detect
+    // the checksum mismatch against the component index, discard the cached
+    // file, and redownload
+    let cache_file = ws
+        .moonup_home()
+        .join("downloads")
+        .join("latest")
+        .join(version)
+        .join(&archive_file);
+    std::fs::create_dir_all(cache_file.parent().expect("should have parent"))
+        .expect("should create cache directory");
+    std::fs::write(&cache_file, b"corrupted").expect("should write corrupted cache file");
+
+    let output = ws
+        .cli()
+        .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+        .arg("install")
+        .arg(version)
+        .output()
+        .expect("should run moonup install");
+    assert!(
+        output.status.success(),
+        "install should succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // The corrupted cache file was replaced with the real archive and the
+    // toolchain was installed from it
+    assert!(cache_file.exists(), "the archive should be cached");
+    assert!(
+        ws.moonup_home().join("toolchains").join(version).exists(),
+        "the toolchain should be installed"
     );
 }

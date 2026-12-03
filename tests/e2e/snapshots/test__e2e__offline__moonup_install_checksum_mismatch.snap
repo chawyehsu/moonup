@@ -1,0 +1,19 @@
+---
+source: tests/e2e/offline.rs
+info:
+  program: moonup
+  args:
+    - install
+    - 0.10.17+d971670cd
+---
+success: false
+exit_code: 1
+----- stdout -----
+Installing toolchain '0.10.17+d971670cd'
+
+----- stderr -----
+Checksum mismatch for file moonbit-v0.10.17+d971670cd-[HOST_TARGET].tar.gz
+Expected: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  Actual: d2f32f886e8ddf238dc33122efebb83b7ce22f07cc5c47b256bbf47c36adc80f
+
+Please try again.
