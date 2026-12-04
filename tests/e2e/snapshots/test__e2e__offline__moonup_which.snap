@@ -1,0 +1,14 @@
+---
+source: tests/e2e/offline.rs
+info:
+  program: moonup
+  args:
+    - which
+    - moon
+---
+success: true
+exit_code: 0
+----- stdout -----
+[MOONUP_HOME]/toolchains/latest/bin/moon
+
+----- stderr -----

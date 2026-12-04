@@ -1,0 +1,16 @@
+---
+source: tests/e2e/online.rs
+info:
+  program: moon
+  args:
+    - version
+---
+success: true
+exit_code: 0
+----- stdout -----
+moon 0.1.20260130 (5b06978 2026-01-30)
+
+Feature flags enabled: rupes_recta
+-> You're currently using the experimental build graph generator "Rupes Recta". If you encounter a problem, please verify whether it also reproduces with the legacy build (by setting NEW_MOON=0).
+
+----- stderr -----

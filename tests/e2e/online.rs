@@ -54,6 +54,16 @@ fn real_dist_server_smoke() {
             .arg("version")
     );
 
+    // With no `+spec` argument, the shim should honour MOONUP_TOOLCHAIN_SPEC.
+    // Real `moon` output confirms the env-selected toolchain is actually used.
+    assert_cmd_snapshot!(
+        "moon_version_from_env_spec",
+        ws.cmd("moon")
+            .env(constant::ENVNAME_MOONUP_DIST_SERVER, util::TEST_DIST_SERVER)
+            .env("MOONUP_TOOLCHAIN_SPEC", version)
+            .arg("version")
+    );
+
     // Real `moon-lsp` -> `moonbit-lsp` delegation through a JavaScript runtime.
     if which::which("node").is_ok() {
         assert_cmd_snapshot!(

@@ -278,6 +278,69 @@ fn moonup_shim_upgrade_intercept() {
 }
 
 #[test]
+fn moonup_which() {
+    util::apply_common_filters!();
+    let ws = TestWorkspace::new();
+    let s = util::mock_dist_server();
+
+    let output = ws
+        .cli()
+        .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+        .arg("install")
+        .arg("latest")
+        .output()
+        .expect("should install latest toolchain successfully");
+    assert!(output.status.success());
+
+    assert_cmd_snapshot!(
+        "moonup_which",
+        ws.cli()
+            .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+            .arg("which")
+            .arg("moon")
+    );
+}
+
+#[test]
+fn moonup_install_links_dirs_from_latest() {
+    util::apply_common_filters!();
+    let ws = TestWorkspace::new();
+    let s = util::mock_dist_server();
+
+    let output = ws
+        .cli()
+        .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+        .arg("install")
+        .arg("latest")
+        .output()
+        .expect("should install latest toolchain successfully");
+    assert!(output.status.success());
+
+    // The stub toolchains ship no `lib`/`include` directories. Simulate `latest`
+    // having them so installing another version takes the link-from-latest path.
+    let latest_dir = ws.moonup_home().join("toolchains").join("latest");
+    for dir in ["lib", "include"] {
+        fs::create_dir_all(latest_dir.join(dir)).expect("should create latest dir");
+    }
+
+    let output = ws
+        .cli()
+        .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+        .arg("install")
+        .arg(crate::constant::E2E_TEST_MOCK_INSTALL_VERSION)
+        .output()
+        .expect("should install versioned toolchain successfully");
+    assert!(output.status.success());
+
+    for dir in ["lib", "include"] {
+        assert!(
+            ws.moon_home().join(dir).exists(),
+            "'{dir}' should be linked from the latest toolchain"
+        );
+    }
+}
+
+#[test]
 fn moonup_user_bin_survives_install_and_update() {
     util::apply_common_filters!();
     let ws = TestWorkspace::new();
