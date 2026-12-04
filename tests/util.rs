@@ -7,6 +7,10 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// A test distribution server that serves a fixed version of the release index,
+/// so tests can rely on a stable version being selected.
+pub static TEST_DIST_SERVER: &str = "https://moonup.csu.moe/testing/v3";
+
 /// A test workspace for e2e tests
 #[allow(unused)]
 pub struct TestWorkspace {
@@ -85,10 +89,6 @@ impl TestWorkspace {
 
     /// Get the MoonUp CLI command
     pub fn cli(&self) -> Command {
-        // Use a test distribution server that serves a fixed version of release
-        // index for testing, so that we can ensure the same version is used in tests.
-        static TEST_DIST_SERVER: &str = "https://moonup.csu.moe/testing/v3";
-
         let mut cmd = self.cmd("moonup");
         cmd.env(constant::ENVNAME_MOONUP_DIST_SERVER, TEST_DIST_SERVER);
         cmd
