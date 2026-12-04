@@ -1,5 +1,5 @@
 ---
-source: tests/e2e/online.rs
+source: tests/e2e/offline.rs
 info:
   program: moon
   args:
@@ -8,7 +8,6 @@ info:
 success: true
 exit_code: 0
 ----- stdout -----
-No channel toolchains installed
-Run 'moonup install <channel>' to install one
+The latest toolchain is up to date
 
 ----- stderr -----

@@ -1,276 +1,97 @@
-//! End-to-end tests that exercise the production dist server.
+//! End-to-end tests against the real dist server.
+//!
+//! These tests perform a real toolchain download, so keep them minimal: all
+//! CLI behavior is already covered by the hermetic `offline.rs` suite. This
+//! module only guards what a mock server cannot cover:
+//!   - compatibility with the real dist-server index/archive format
+//!   - real full-archive extraction and shims
+//!   - real `moon` / `moon-lsp` binary output
+//!   - GitHub self-update
 
 use serial_test::serial;
 
 use insta_cmd::assert_cmd_snapshot;
 use moonup::constant;
-use std::{env, fs};
+use std::fs;
 
 use crate::util::{self, TestWorkspace};
 
 #[test]
 #[serial]
-fn flow() {
+fn real_dist_server_smoke() {
     util::apply_common_filters!();
 
     let ws = TestWorkspace::new();
-    let test_install_version = "0.1.20241231+ba15a9a4e";
+    let version = "nightly-2026-01-31";
+    let spec = format!("+{version}");
 
-    // Test self update (should be no update)
-    assert_cmd_snapshot!("moonup_selfupdate", ws.cli().arg("self-update"));
+    // The `moon-lsp` shim is poured by toolchains shipping `bin/moon-lsp`
+    // (e.g. `latest`). The nightly toolchain installed below only ships
+    // `bin/moonbit-lsp`, so seed the shim here to keep this test to a single
+    // real download. This mirrors `pour_shims` and is setup, not what is tested.
+    let bin_dir = ws.moon_home().join("bin");
+    fs::create_dir_all(&bin_dir).expect("should create moon bin dir");
+    fs::copy(
+        insta_cmd::get_cargo_bin("moonup-shim"),
+        bin_dir.join(if cfg!(windows) {
+            "moon-lsp.exe"
+        } else {
+            "moon-lsp"
+        }),
+    )
+    .expect("should seed moon-lsp shim");
 
-    // Install a specific version of the toolchain
+    // A single real download: exercises the index chain, full archives,
+    // checksum verification and shim pouring.
+    assert_cmd_snapshot!("moonup_install", ws.cli().arg("install").arg(version));
+
+    // Real `moon` binary executed through the shim.
     assert_cmd_snapshot!(
-        "moonup_install",
-        ws.cli().arg("install").arg(test_install_version)
-    );
-
-    // List installed toolchains, installed toolchain should be listed
-    assert_cmd_snapshot!("moonup_list_1", ws.cli().arg("list"));
-
-    // Set up project directory
-    let project_path = ws.project_path();
-    fs::create_dir_all(project_path).expect("should create project directory");
-    env::set_current_dir(project_path).expect("should set current directory");
-
-    // Pin toolchain
-    let pin_file = project_path.join(constant::TOOLCHAIN_FILE);
-    assert_cmd_snapshot!("moonup_pin", ws.cli().arg("pin").arg(test_install_version));
-    assert!(pin_file.exists());
-
-    // Test command runner (runx)
-    assert_cmd_snapshot!("moonup_which", ws.cli().arg("which").arg("moon"));
-    assert_cmd_snapshot!(
-        "moonup_run",
-        ws.cli()
-            .arg("run")
-            .arg(test_install_version)
-            .arg("moon")
-            .arg("version")
-    );
-
-    // Test using pinned toolchain version
-    assert_cmd_snapshot!(
-        "moon_use_pinned_version",
-        ws.cmd("moon").arg("version").arg("--all")
-    );
-
-    // No toolchain should be upgraded
-    assert_cmd_snapshot!("moon_upgrade_intercept", ws.cmd("moon").arg("upgrade"));
-
-    // Remove the pinned toolchain file
-    std::fs::remove_file(pin_file).expect("should remove pinned toolchain file");
-
-    // Test using specified toolchain version from argument (+ syntax)
-    assert_cmd_snapshot!(
-        "moon_use_version_from_arg",
+        "moon_version",
         ws.cmd("moon")
-            .arg(format!("+{}", test_install_version))
+            .env(constant::ENVNAME_MOONUP_DIST_SERVER, util::TEST_DIST_SERVER)
+            .arg(&spec)
             .arg("version")
     );
 
-    // Uninstall the installed toolchain, keep cache
+    // With no `+spec` argument, the shim should honour MOONUP_TOOLCHAIN_SPEC.
+    // Real `moon` output confirms the env-selected toolchain is actually used.
     assert_cmd_snapshot!(
-        "moonup_uninstall_keep_cache",
-        ws.cli()
-            .arg("uninstall")
-            .arg(test_install_version)
-            .arg("--keep-cache")
+        "moon_version_from_env_spec",
+        ws.cmd("moon")
+            .env(constant::ENVNAME_MOONUP_DIST_SERVER, util::TEST_DIST_SERVER)
+            .env("MOONUP_TOOLCHAIN_SPEC", version)
+            .arg("version")
     );
 
-    // Cache should still exist
-    let cache_path = ws
-        .moonup_home()
-        .join("downloads")
-        .join("latest")
-        .join(test_install_version);
-    assert!(cache_path.exists());
-
-    // Set default toolchain to a specific version
-    assert_cmd_snapshot!(
-        "moonup_default",
-        ws.cli().arg("default").arg(test_install_version)
-    );
-
-    // Install the specific `default` version of the toolchain
-    assert_cmd_snapshot!("moon_use_default_version", ws.cmd("moon").arg("version"));
-
-    // List installed toolchains, no toolchain should be listed
-    assert_cmd_snapshot!("moonup_list_2", ws.cli().arg("list"));
-
-    // Remove cached files
-    assert_cmd_snapshot!(
-        "moonup_uninstall_clear",
-        ws.cli().arg("uninstall").arg("--clear")
-    );
-
-    assert!(!cache_path.exists());
-
-    // Uninstall the installed toolchain again, cache removed as well
-    assert_cmd_snapshot!(
-        "moonup_uninstall",
-        ws.cli().arg("uninstall").arg(test_install_version)
-    );
-
-    // Create a custom bin file to test that it won't be removed by toolchain
-    // update or reinstall
-    let custom_bin = ws.moon_home().join("bin").join(if cfg!(windows) {
-        "moonup-e2e-user-bin.cmd"
-    } else {
-        "moonup-e2e-user-bin"
-    });
-    fs::write(&custom_bin, "@echo off\n").expect("should create custom bin");
-
-    // Toolchain should be uninstalled, cache should be removed
-    let install_path = ws
-        .moonup_home()
-        .join("toolchains")
-        .join(test_install_version);
-    assert!(!install_path.exists());
-
-    // List installed toolchains, no toolchain should be listed
-    assert_cmd_snapshot!("moonup_list_3", ws.cli().arg("list"));
-
-    // Test more toolchain specs
-    assert_cmd_snapshot!(
-        "moonup_install_neverexists",
-        ws.cli().arg("install").arg("neverexists")
-    );
-    assert_cmd_snapshot!(
-        "moonup_install_latest",
-        ws.cli().arg("install").arg("latest")
-    );
-    assert_cmd_snapshot!(
-        "moonup_install_nightly",
-        ws.cli().arg("install").arg("nightly")
-    );
-    let test_nightly_version = "nightly-2026-01-31";
-    assert_cmd_snapshot!(
-        "moonup_install_nightly_2",
-        ws.cli().arg("install").arg(test_nightly_version)
-    );
-
-    // LSP delegation tests
-    // NOTE(chawyehsu): `moon-lsp` shim should be available after installing
-    // the `latest` toolchain
-    if let Ok(_node_path) = which::which("node") {
+    // Real `moon-lsp` -> `moonbit-lsp` delegation through a JavaScript runtime.
+    if which::which("node").is_ok() {
         assert_cmd_snapshot!(
-            "moon_lsp_nodebased_lsp_version",
+            "moon_lsp_version",
             ws.cmd("moon-lsp")
-                .arg(format!("+{}", test_nightly_version))
+                .env(constant::ENVNAME_MOONUP_DIST_SERVER, util::TEST_DIST_SERVER)
+                .arg(&spec)
                 .arg("-v")
         );
     }
 
-    // no javascript runtime
+    // No JavaScript runtime available: helpful error instead of a crash.
     assert_cmd_snapshot!(
-        "moon_lsp_nodebased_lsp_help",
+        "moon_lsp_no_js_runtime",
         ws.cmd("moon-lsp")
+            .env(constant::ENVNAME_MOONUP_DIST_SERVER, util::TEST_DIST_SERVER)
             // drop system PATH to avoid picking up any globally installed Node.js or Bun
-            .env("PATH", ws.moon_home().join("bin"))
-            .arg(format!("+{}", test_nightly_version))
+            .env("PATH", &bin_dir)
+            .arg(&spec)
             .arg("--help")
     );
 
-    // Test update toolchains
-    assert_cmd_snapshot!("moonup_update", ws.cli().arg("update"));
+    // GitHub self-update: up-to-date check.
+    assert_cmd_snapshot!("moonup_selfupdate", ws.cli().arg("self-update"));
 
-    // Custom bin should still exist after install/update
-    assert!(custom_bin.exists());
-
-    // Test self update with forced update (for coverage)
-    // This test is placed at the end because it will replace the currently running
-    // executable.
+    // Force an actual self-update replacement. Kept last because it replaces
+    // the currently running executable.
     temp_env::with_var("MOONUP_TEST_FORCE_SELFUPDATE", Some("1"), || {
         assert_cmd_snapshot!("moonup_selfupdate_forced", ws.cli().arg("self-update"));
     });
-
-    env::set_current_dir(ws.tempdir()).expect("should restore current directory");
-}
-
-#[cfg(feature = "test-interactive")]
-#[cfg(not(windows))]
-#[test]
-#[serial]
-fn flow_interactive() {
-    use crate::util::{self, TestWorkspace};
-    use expectrl::{ControlCode, Eof, Expect, Session};
-    use insta::assert_snapshot;
-    use std::{env, fs};
-
-    util::apply_common_filters!();
-
-    // Set up project directory
-    let ws = TestWorkspace::new();
-    let project_path = ws.project_path();
-    fs::create_dir_all(project_path).expect("should create project directory");
-    env::set_current_dir(project_path).expect("should set current directory");
-
-    // Install toolchain interactively
-    let mut cmd = ws.cli();
-    cmd.arg("install").arg("latest").arg("--list-available");
-
-    let mut p = Session::spawn(cmd).expect("should spawn moonup process");
-    let duration = std::time::Duration::from_secs(60);
-    p.set_expect_timeout(Some(duration));
-    p.expect("Pick a version from latest channel")
-        .expect("should prompt for selecting version");
-    p.send_line("").expect("should send new line"); // select first version
-
-    let output =
-        String::from_utf8_lossy(p.expect(Eof).expect("should finish installing").as_bytes())
-            .to_string();
-    // Sanitize output to avoid snapshot mismatches
-    let re = regex::Regex::new(r"(?s)Installing toolchain.*?Installed").unwrap();
-    let output = re.replace_all(&output, "Installing toolchain...\n...\nInstalled");
-
-    assert_snapshot!("moonup_install_interactive", output);
-
-    // Pin toolchain interactively
-    let mut cmd = ws.cli();
-    cmd.arg("pin");
-
-    let mut p = Session::spawn(cmd).expect("should spawn moonup process");
-    p.expect("Pick a installed version")
-        .expect("should prompt for selecting installed version");
-    p.send_line("").expect("should send new line"); // select first version
-
-    let output = String::from_utf8_lossy(p.expect(Eof).expect("should finish pinning").as_bytes())
-        .to_string();
-    assert_snapshot!("moonup_pin_interactive", output);
-
-    // Set default toolchain interactively
-    let mut cmd = ws.cli();
-    cmd.arg("default");
-
-    let mut p = Session::spawn(cmd).expect("should spawn moonup process");
-    p.expect("Pick a installed version")
-        .expect("should prompt for selecting installed version");
-    p.send_line("").expect("should send new line"); // select first version
-
-    let output =
-        String::from_utf8_lossy(p.expect(Eof).expect("should finish defaulting").as_bytes())
-            .to_string();
-    assert_snapshot!("moonup_default_interactive", output);
-
-    // Uninstall the installed toolchain interactively
-    let mut cmd = ws.cli();
-    cmd.arg("uninstall");
-
-    let mut p = Session::spawn(cmd).expect("should spawn moonup process");
-    p.expect("Select toolchains to uninstall")
-        .expect("should prompt for selecting installed version");
-    p.send_line(ControlCode::Space) // select first version
-        .expect("should send space");
-    p.send_line("").expect("should send new line"); // confirm selection
-
-    let output = String::from_utf8_lossy(
-        p.expect(Eof)
-            .expect("should finish uninstalling")
-            .as_bytes(),
-    )
-    .to_string();
-    assert_snapshot!("moonup_uninstall_interactive", output);
-
-    env::set_current_dir(ws.tempdir()).expect("should restore current directory");
 }

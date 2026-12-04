@@ -215,6 +215,162 @@ fn moonup_shim_unix_sigterm() {
 }
 
 #[test]
+fn moonup_shim_auto_installs_missing_toolchain() {
+    util::apply_common_filters!();
+    let ws = TestWorkspace::new();
+    let s = util::mock_dist_server();
+
+    // Install then uninstall with cache kept: shims remain but the toolchain
+    // directory is gone, so the shim has to auto-install it.
+    let output = ws
+        .cli()
+        .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+        .arg("install")
+        .arg("latest")
+        .output()
+        .expect("should install latest toolchain successfully");
+    assert!(output.status.success());
+
+    let output = ws
+        .cli()
+        .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+        .arg("uninstall")
+        .arg("latest")
+        .arg("--keep-cache")
+        .output()
+        .expect("should uninstall latest toolchain successfully");
+    assert!(output.status.success());
+
+    // Pin the uninstalled toolchain so the shim detects a missing spec.
+    fs::write(ws.project_path().join(constant::TOOLCHAIN_FILE), "latest")
+        .expect("should write toolchain file");
+
+    assert_cmd_snapshot!(
+        "moonup_shim_auto_install",
+        ws.cmd("moon")
+            .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+            .arg("version")
+    );
+}
+
+#[test]
+fn moonup_shim_upgrade_intercept() {
+    util::apply_common_filters!();
+    let ws = TestWorkspace::new();
+    let s = util::mock_dist_server();
+
+    let output = ws
+        .cli()
+        .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+        .arg("install")
+        .arg("latest")
+        .output()
+        .expect("should install latest toolchain successfully");
+    assert!(output.status.success());
+
+    // `moon upgrade` is intercepted by the shim and proxied to `moonup update`.
+    assert_cmd_snapshot!(
+        "moonup_shim_upgrade_intercept",
+        ws.cmd("moon")
+            .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+            .arg("upgrade")
+    );
+}
+
+#[test]
+fn moonup_which() {
+    util::apply_common_filters!();
+    let ws = TestWorkspace::new();
+    let s = util::mock_dist_server();
+
+    let output = ws
+        .cli()
+        .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+        .arg("install")
+        .arg("latest")
+        .output()
+        .expect("should install latest toolchain successfully");
+    assert!(output.status.success());
+
+    assert_cmd_snapshot!(
+        "moonup_which",
+        ws.cli()
+            .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+            .arg("which")
+            .arg("moon")
+    );
+}
+
+#[test]
+fn moonup_install_links_dirs_from_latest() {
+    util::apply_common_filters!();
+    let ws = TestWorkspace::new();
+    let s = util::mock_dist_server();
+
+    let output = ws
+        .cli()
+        .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+        .arg("install")
+        .arg("latest")
+        .output()
+        .expect("should install latest toolchain successfully");
+    assert!(output.status.success());
+
+    // The stub toolchains ship no `lib`/`include` directories. Simulate `latest`
+    // having them so installing another version takes the link-from-latest path.
+    let latest_dir = ws.moonup_home().join("toolchains").join("latest");
+    for dir in ["lib", "include"] {
+        fs::create_dir_all(latest_dir.join(dir)).expect("should create latest dir");
+    }
+
+    let output = ws
+        .cli()
+        .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+        .arg("install")
+        .arg(crate::constant::E2E_TEST_MOCK_INSTALL_VERSION)
+        .output()
+        .expect("should install versioned toolchain successfully");
+    assert!(output.status.success());
+
+    for dir in ["lib", "include"] {
+        assert!(
+            ws.moon_home().join(dir).exists(),
+            "'{dir}' should be linked from the latest toolchain"
+        );
+    }
+}
+
+#[test]
+fn moonup_user_bin_survives_install_and_update() {
+    util::apply_common_filters!();
+    let ws = TestWorkspace::new();
+    let s = util::mock_dist_server();
+
+    let custom_bin = ws.moon_home().join("bin").join(if cfg!(windows) {
+        "moonup-e2e-user-bin.cmd"
+    } else {
+        "moonup-e2e-user-bin"
+    });
+    fs::create_dir_all(custom_bin.parent().unwrap()).expect("should create moon bin dir");
+    fs::write(&custom_bin, "@echo off\n").expect("should create custom bin");
+
+    for args in [vec!["install", "latest"], vec!["update"]] {
+        let output = ws
+            .cli()
+            .env(constant::ENVNAME_MOONUP_DIST_SERVER, s.url())
+            .args(args)
+            .output()
+            .expect("should run moonup command successfully");
+        assert!(output.status.success());
+    }
+
+    assert!(
+        custom_bin.exists(),
+        "user-created binaries must survive toolchain install and update"
+    );
+}
+
+#[test]
 fn offline_flow() {
     util::apply_common_filters!();
     let ws = TestWorkspace::new();
