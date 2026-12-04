@@ -1,0 +1,13 @@
+---
+source: tests/e2e/offline.rs
+info:
+  program: moon
+  args:
+    - upgrade
+---
+success: true
+exit_code: 0
+----- stdout -----
+The latest toolchain is up to date
+
+----- stderr -----
