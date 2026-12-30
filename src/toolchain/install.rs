@@ -69,7 +69,8 @@ async fn build_recipe(
     }
 
     let index = session.read_channel_index(channel.as_str()).await?;
-    let mut releases = index.releases().iter().filter(|r| r.is_host_supported());
+    let all_releases = index.releases();
+    let mut releases = all_releases.iter().filter(|r| r.is_host_supported());
 
     let release = match spec {
         ToolchainSpec::Channel(_) => releases.next_back().cloned(),
@@ -80,6 +81,18 @@ async fn build_recipe(
     };
 
     let Some(release) = release else {
+        // The pinned release may exist but have no artifact for this host.
+        // Say so, rather than reporting it as if the version did not exist.
+        if let ToolchainSpec::Version { key, .. } = spec {
+            let exists_for_other_host = all_releases
+                .iter()
+                .any(|release| release.key() == key.as_str() && !release.is_host_supported());
+            if exists_for_other_host {
+                return Err(miette::miette!(
+                    "requested spec {spec} exists, but no release is available for the current host"
+                ));
+            }
+        }
         tracing::debug!("no release available for requested spec: {}", spec);
         return Ok(None);
     };
