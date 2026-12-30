@@ -1296,3 +1296,41 @@ fn moonup_install_corrupted_cache_redownload() {
         "the toolchain should be installed"
     );
 }
+
+#[test]
+fn moonup_install_version_not_available_for_host() {
+    let ws = TestWorkspace::new();
+    let mut server = util::mock_dist_server();
+    server.reset();
+    server
+        .mock("GET", "/index.json")
+        .with_body_from_file(util::fixture_path("index.json"))
+        .create();
+
+    // The pinned release exists in the channel index, but lists no targets,
+    // so it is not available for the current host.
+    server
+        .mock("GET", "/channel-latest.json")
+        .with_body(
+            r#"{"version":3,"lastModified":"20261121T0000000000Z","releases":[
+                {"version":"0.10.17+d971670cd","targets":["x86_64-unknown-linux","aarch64-unknown-linux","aarch64-apple-darwin"]},
+                {"version":"0.10.18","targets":[]}] }"#,
+        )
+        .create();
+
+    let output = ws
+        .cli()
+        .env(constant::ENVNAME_MOONUP_DIST_SERVER, server.url())
+        .args(["install", "0.10.18"])
+        .output()
+        .expect("install should run");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "install of a host-unsupported release should fail"
+    );
+    assert!(
+        stderr.contains("no release is available for the current"),
+        "expected a host-specific error, got: {stderr}"
+    );
+}
